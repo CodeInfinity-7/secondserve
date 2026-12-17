@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Donation } from '../models/index.js';
+import { Donation, Notification } from '../models/index.js';
 import { requireAuth } from '../auth.js';
 
 const router = Router();
@@ -10,6 +10,7 @@ const pick = (body = {}) => {
   return data;
 };
 const notExpired = () => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] });
+const notify = (user, text) => user && Notification.create({ user, text }).catch(console.error);
 const refuse = (res, error) => res.status(409).json({ error });
 
 // /api/donations?category=Food&diet=veg&q=rice&lat=17.4&lng=78.5&km=10&page=1
@@ -53,6 +54,7 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
     { _id: req.params.id, status: 'available', donor: { $ne: req.user._id }, ...notExpired() },
     { status: 'requested', claimedBy: req.user._id }, { new: true });
   if (!item) return refuse(res, 'This item cannot be claimed');
+  await notify(item.donor, `${req.user.name} wants to claim "${item.title}"`);
   res.json(item);
 });
 
@@ -82,6 +84,8 @@ router.patch('/:id/unclaim', requireAuth, async (req, res) => {
   const item = await Donation.findOneAndUpdate(
     { _id: req.params.id, status: { $in: ['requested', 'claimed'] }, claimedBy: req.user._id }, release, { new: true });
   if (!item) return refuse(res, 'You have not claimed this item');
+  await notify(item.donor, `${req.user.name} cancelled the claim on "${item.title}"`);
+  await notify(item.claimedBy, `"${item.title}" moved from the waitlist to you`);
   res.json(item);
 });
 
@@ -89,13 +93,17 @@ router.patch('/:id/accept', requireAuth, async (req, res) => {
   const item = await Donation.findOneAndUpdate(
     { _id: req.params.id, donor: req.user._id, status: 'requested' }, { status: 'claimed' }, { new: true });
   if (!item) return refuse(res, 'There is no request to accept');
+  await notify(item.claimedBy, `Your claim on "${item.title}" was accepted`);
   res.json(item);
 });
 
 router.patch('/:id/decline', requireAuth, async (req, res) => {
+  const before = await Donation.findById(req.params.id);
   const item = await Donation.findOneAndUpdate(
     { _id: req.params.id, donor: req.user._id, status: 'requested' }, release, { new: true });
   if (!item) return refuse(res, 'There is no request to decline');
+  await notify(before.claimedBy, `Your claim on "${item.title}" was declined`);
+  await notify(item.claimedBy, `"${item.title}" moved from the waitlist to you`);
   res.json(item);
 });
 
@@ -123,6 +131,7 @@ router.patch('/:id/collected', requireAuth, async (req, res) => {
     { _id: req.params.id, status: 'claimed', $or: [{ donor: me }, { claimedBy: me }] },
     { status: 'collected', waitlist: [] }, { new: true });
   if (!item) return refuse(res, 'This item cannot be marked collected');
+  await notify(String(item.donor) === req.user.id ? item.claimedBy : item.donor, `"${item.title}" was marked collected`);
   // Repeat listings: post the next one once this one is collected
   if (item.repeat !== 'none') {
     const gap = (item.repeat === 'daily' ? 1 : 7) * 86400000;

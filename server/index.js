@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import auth from './routes/auth.js';
 import donations from './routes/donations.js';
 import drives from './routes/drives.js';
+import notifications from './routes/notifications.js';
 import { Donation, User } from './models/index.js';
 
 if (!process.env.MONGO_URI || !process.env.JWT_SECRET) throw new Error('Set MONGO_URI and JWT_SECRET in .env');
@@ -13,6 +14,7 @@ app.use(express.json({ limit: '300kb' }));
 app.use('/api/auth', auth);
 app.use('/api/donations', donations);
 app.use('/api/drives', drives);
+app.use('/api/notifications', notifications);
 app.use(express.static(fileURLToPath(new URL('../client/dist', import.meta.url))));
 app.get('/api/stats', async (req, res) => res.json({
   users: await User.countDocuments(),

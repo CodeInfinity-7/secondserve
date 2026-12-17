@@ -7,6 +7,9 @@ export const User = model('User', new Schema({
   name: text,
   email: { ...text, unique: true, lowercase: true, match: /^\S+@\S+\.\S+$/ },
   password: { type: String, required: true },
+  resetHash: String,
+  resetExpires: Date,
+  resetTries: Number,
   city: { type: String, maxlength: 60 },
   phone: { type: String, maxlength: 20 },
   bio: { type: String, maxlength: 200 },
@@ -40,3 +43,8 @@ donation.index({ coords: '2dsphere' });
 donation.set('toJSON', { transform: (doc, out) => { out.waitlistCount = out.waitlist?.length ?? 0; delete out.waitlist; delete out.messages; return out; } });
 
 export const Donation = model('Donation', donation);
+export const Notification = model('Notification', new Schema({
+  user: { ...ref, required: true, index: true },
+  text: { type: String, required: true },
+  read: { type: Boolean, default: false }
+}, { timestamps: true }));

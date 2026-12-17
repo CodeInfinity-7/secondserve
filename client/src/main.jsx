@@ -8,7 +8,58 @@ import './app.css';
 const CATS = ['Food', 'Clothes', 'Books', 'Other'];
 const values = (e) => { e.preventDefault(); return Object.fromEntries(new FormData(e.target)); };
 
+function Forgot({ onDone, cancel }) {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e) {
+    const data = values(e); setError('');
+    try {
+      if (!sent) { await api('/auth/forgot', 'POST', data); setEmail(data.email); setSent(true); }
+      else onDone(await api('/auth/reset', 'POST', { ...data, email }));
+    } catch (x) { setError(x.message); }
+  }
+  return (
+    <div className="ss-login">
+      <div className="ss-box">
+        <h1>Reset <span>password</span></h1>
+        <p>{sent ? 'If that email is registered, we sent it a 6-digit code.' : 'Enter your account email.'}</p>
+        <form onSubmit={submit}>
+          {!sent
+            ? <label key="email">Email<input name="email" type="email" required /></label>
+            : <div key="code">
+                <label>Code<input name="code" inputMode="numeric" maxLength="6" required /></label>
+                <label>New password<input name="password" type="password" minLength="6" required /></label>
+              </div>}
+          {error && <p className="error" role="alert">{error}</p>}
+          <button className="ss-main">{sent ? 'Change password' : 'Send code'}</button>
+          <button type="button" className="ss-link" onClick={cancel}>← Back to sign in</button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function Bell() {
+  const [rows, setRows] = useState([]);
+  const [open, setOpen] = useState(false);
+  const load = () => api('/notifications').then(setRows).catch(() => {});
+  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, []);
+  const unread = rows.filter((n) => !n.read).length;
+  function toggle() {
+    setOpen(!open);
+    if (open && unread) api('/notifications/read', 'PATCH').then(load).catch(() => {});
+  }
+  return (
+    <div className="bell">
+      <button onClick={toggle}>Notifications{unread > 0 && <b>{unread}</b>}</button>
+      {open && <ul>{rows.length ? rows.map((n) => <li key={n._id} className={n.read ? '' : 'new'}>{n.text}<small>{new Date(n.createdAt).toLocaleString('en-IN')}</small></li>) : <li>No notifications yet.</li>}</ul>}
+    </div>
+  );
+}
+
 function Auth({ onDone, back }) {
+  const [forgot, setForgot] = useState(false);
   const [join, setJoin] = useState(false);
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -18,6 +69,7 @@ function Auth({ onDone, back }) {
     try { onDone(await api(`/auth/${join ? 'register' : 'login'}`, 'POST', data)); }
     catch (x) { setError(x.message); setBusy(false); }
   }
+  if (forgot) return <Forgot onDone={onDone} cancel={() => setForgot(false)} />;
   return (
     <div className="ss-login">
       <div className="ss-box">
@@ -31,6 +83,7 @@ function Auth({ onDone, back }) {
           <label>Password<span className="ss-pw"><input name="password" type={show ? 'text' : 'password'} placeholder="6+ characters" minLength="6" required />
             <button type="button" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button></span></label>
           {error && <p className="error" role="alert">{error}</p>}
+          {!join && <button type="button" className="ss-link" onClick={() => setForgot(true)}>Forgot password?</button>}
           <button className="ss-main" disabled={busy}>{busy ? 'Please wait…' : join ? 'Create account' : 'Sign in'}</button>
           <button type="button" className="ss-link" onClick={() => { setJoin(!join); setError(''); }}>{join ? 'Have an account? Log in' : 'New here? Sign up'}</button>
         </form>
@@ -88,24 +141,48 @@ function Drives({ me, setError }) {
   }
   return (
     <>
-      <div className="ss-banner"><h1>Collection <span>drives</span></h1><p>Come and donate, or publish your own drive.</p></div>
-      <div className="grid">{rows.map((d) => (
-        <article className="card" key={d._id}>
-          <span className="ss-tag">{new Date(d.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>
-          <h3>{d.title}</h3><p>Bring: {d.items}</p><p>{d.venue}</p><p>Contact: {d.contact}</p><small>By {d.organiser?.name}</small>
+      <form className="dv-form" onSubmit={publish}>
+        <h2>Publish a drive</h2>
+        <label>Drive name<input name="title" required /></label>
+        <label>Venue<input name="venue" required /></label>
+        <label className="wide">What should people bring?<input name="items" required /></label>
+        <label>Date<input name="date" type="date" min={new Date().toLocaleDateString('en-CA')} required /></label>
+        <label>Contact details (visible to everyone)<input name="contact" required /></label>
+        <button className="btn">Publish drive</button>
+      </form>
+      <h2 className="dv-sub">Upcoming drives</h2>
+      <div className="dv-list">{rows.map((d) => (
+        <article className="dv" key={d._id}>
+          <time><b>{new Date(d.date).getDate()}</b>{new Date(d.date).toLocaleDateString('en-IN', { month: 'short' })}</time>
+          <div>
+            <h3>{d.title}</h3>
+            <p>{d.items}</p>
+            <small>Venue: {d.venue} · Contact: {d.contact} · Organised by {d.organiser?.name}</small>
+          </div>
           {d.organiser?._id === me && <button onClick={() => api(`/drives/${d._id}`, 'DELETE').then(load).catch((e) => setError(e.message))}>Remove</button>}
         </article>))}</div>
       {!rows.length && <p>No upcoming drives yet.</p>}
-      <form onSubmit={publish}>
-        <h2>Publish a <span>drive</span></h2>
-        <input name="title" placeholder="Drive name" required />
-        <input name="items" placeholder="What should people bring?" required />
-        <input name="venue" placeholder="Venue" required />
-        <input name="date" type="date" aria-label="Date" min={new Date().toLocaleDateString('en-CA')} required />
-        <input name="contact" placeholder="Contact details (visible to everyone)" required />
-        <button className="btn">Publish drive</button>
-      </form>
     </>
+  );
+}
+
+function HomeDrives({ open }) {
+  const [rows, setRows] = useState([]);
+  useEffect(() => { api('/drives').then(setRows).catch(() => {}); }, []);
+  if (!rows.length) return null;
+  return (
+    <section className="hd">
+      <div className="hd-head"><h2>Upcoming drives</h2><button onClick={open}>View all</button></div>
+      <div className="dv-list">{rows.map((d) => (
+        <article className="dv" key={d._id}>
+          <time><b>{new Date(d.date).getDate()}</b>{new Date(d.date).toLocaleDateString('en-IN', { month: 'short' })}</time>
+          <div>
+            <h3>{d.title}</h3>
+            <p>{d.items}</p>
+            <small>Venue: {d.venue} · Contact: {d.contact} · Organised by {d.organiser?.name}</small>
+          </div>
+        </article>))}</div>
+    </section>
   );
 }
 
@@ -130,18 +207,44 @@ function Profile({ setError, onSaved }) {
     e.preventDefault();
     try { onSaved(await api('/auth/me', 'PUT', u)); setSaved(true); } catch (x) { setError(x.message); }
   }
+  const role = u.role === 'ngo' ? 'NGO / Volunteer' : 'Donor';
+  const done = Math.round(['name', 'city', 'phone', 'bio', 'avatar'].filter((k) => u[k]).length * 20);
+  const field = (k, label, hint) => (
+    <label className={k === 'bio' ? 'pf-wide' : ''}>{label}
+      {k === 'bio'
+        ? <textarea rows="4" placeholder={hint} value={u[k] || ''} onChange={(e) => set({ [k]: e.target.value })} />
+        : <input type={k === 'phone' ? 'tel' : 'text'} placeholder={hint} value={u[k] || ''} onChange={(e) => set({ [k]: e.target.value })} required={k === 'name'} />}
+    </label>
+  );
   return (
-    <>
-      <div className="card ss-who">
-        <label className="ss-face" title="Change photo">{u.avatar ? <img src={u.avatar} alt="" /> : u.name[0].toUpperCase()}<input type="file" accept="image/*" hidden onChange={photo} /></label>
-        <div><h2>{u.name}</h2><p>{u.role === 'ngo' ? 'NGO or volunteer' : u.role}. Tap the circle to change your photo.</p></div>
-      </div>
-      <form onSubmit={save}>
-        <h3>About you</h3>
-        {[['name', 'Name'], ['city', 'City'], ['phone', 'Phone'], ['bio', 'About you']].map(([k, label]) => <input key={k} placeholder={label} aria-label={label} value={u[k] || ''} onChange={(e) => set({ [k]: e.target.value })} required={k === 'name'} />)}
-        <button className="btn">{saved ? 'Saved' : 'Save profile'}</button>
+    <div className="pf">
+      <aside className="pf-card pf-side">
+        <div className="pf-cover" />
+        <label className="pf-face" title="Change photo">
+          {u.avatar ? <img src={u.avatar} alt="Your profile" /> : u.name.charAt(0).toUpperCase()}
+          <input type="file" accept="image/*" hidden onChange={photo} />
+        </label>
+        <h2>{u.name}</h2>
+        <span className="pf-role">{role}</span>
+        {u.city && <p>{u.city}</p>}
+        <p className="pf-hint">Tap the circle to change your photo</p>
+        <div className="pf-meter">
+          <div><span>Profile completed</span><b>{done}%</b></div>
+          <progress max="100" value={done} />
+        </div>
+      </aside>
+      <form className="pf-card pf-form" onSubmit={save}>
+        <div className="pf-wide">
+          <h3>About you</h3>
+          <p>Help donors and receivers know who they are dealing with.</p>
+        </div>
+        {field('name', 'Full name', 'Your name')}
+        {field('city', 'City', 'e.g. Hyderabad')}
+        <div className="pf-wide">{field('phone', 'Phone', '10-digit mobile number')}</div>
+        {field('bio', 'Bio', 'Tell people what you give or collect')}
+        <button className="pf-save pf-wide">{saved ? '✓ Saved' : 'Save changes'}</button>
       </form>
-    </>
+    </div>
   );
 }
 
@@ -202,12 +305,22 @@ function Dashboard({ user, logout, home, onSaved }) {
       <header className="ss-nav">
         <button className="ss-brand" onClick={home}><Bowl />secondserve</button>
         <nav>{['Browse', 'Drives', 'Donate', 'My activity', 'Profile'].map((p) => <button key={p} className={page === p ? 'on' : ''} onClick={() => { setPage(p); setError(''); }}>{p}</button>)}</nav>
+        <Bell />
         <button onClick={logout}>Log out</button>
       </header>
       <main>
+        <div className="ss-banner">
+          {{
+            Browse: <><h1>Hello, <span>{user.name}</span></h1><p>Find surplus food and useful things shared near you.</p></>,
+            Drives: <><h1>Collection <span>drives</span></h1><p>Publish a drive or take part in an upcoming one.</p></>,
+            Donate: <><h1>Share <span>something</span></h1><p>Post what you can spare so it reaches someone who needs it.</p></>,
+            'My activity': <><h1>My <span>activity</span></h1><p>Accept requests, chat and track your pickups.</p></>,
+            Profile: <><h1>Your <span>profile</span></h1><p>Keep your details up to date.</p></>
+          }[page]}
+        </div>
         {error && <p className="error" role="alert">{error}</p>}
         {page === 'Browse' && <>
-          <div className="ss-banner"><h1>Hello, <span>{user.name}</span></h1><p>Find surplus food and useful things shared near you.</p></div>
+          <HomeDrives open={() => setPage('Drives')} />
           <input placeholder="Search donations" aria-label="Search donations" value={q} onChange={(e) => setQ(e.target.value)} />
           {['All', ...CATS].map((c) => <button key={c} className={filter === c ? 'active' : ''} onClick={() => setFilter(c)}>{c}</button>)}
           {list(shown, 'Nothing here yet.')}
@@ -223,7 +336,6 @@ function Dashboard({ user, logout, home, onSaved }) {
         </form><GiveArt /></div>}
         {page === 'My activity' && <>
           {cert && <div className="card ss-cert"><h2>Certificate of giving</h2><p><b>{cert.donor}</b> donated {cert.quantity} of {cert.item} to <b>{cert.receiver}</b> on {new Date(cert.date).toLocaleDateString('en-IN')}.</p><button onClick={() => setCert(null)}>Close</button></div>}
-          <div className="ss-banner"><h1>My <span>activity</span></h1><p>Accept requests, chat and track your pickups.</p></div>
           <div className="ss-tabs">{Object.entries(tabs).map(([name, [rows]]) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => setTab(name)}>{name} ({rows.length})</button>)}</div>
           {list(...tabs[tab])}
         </>}

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { randomInt } from 'node:crypto';
 import { User } from '../models/index.js';
 import { requireAuth } from '../auth.js';
 
@@ -35,4 +36,43 @@ router.put('/me', requireAuth, async (req, res) => {
   await req.user.save();
   res.json(full(req.user));
 });
+// Emails a 6-digit code through Brevo's HTTPS API
+async function sendCode(to, code) {
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': process.env.BREVO_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sender: { email: process.env.MAIL_FROM, name: 'SecondServe' }, to: [{ email: to }],
+      subject: 'Your SecondServe reset code', textContent: `Your code is ${code}. It expires in 15 minutes.` })
+  });
+  if (!res.ok) console.error('Email failed', res.status, await res.text());
+}
+
+router.post('/forgot', async (req, res) => {
+  const user = await User.findOne({ email: String(req.body?.email).toLowerCase() });
+  // One code per minute; the reply never reveals whether the email exists
+  if (user && !(user.resetExpires > Date.now() + 14 * 60000)) {
+    const code = String(randomInt(100000, 1000000));
+    Object.assign(user, { resetHash: await bcrypt.hash(code, 10), resetExpires: new Date(Date.now() + 15 * 60000), resetTries: 0 });
+    await user.save();
+    await sendCode(user.email, code);
+  }
+  res.json({ message: 'If that email is registered, a code has been sent' });
+});
+
+router.post('/reset', async (req, res) => {
+  const { email, code, password } = req.body ?? {};
+  if (typeof password !== 'string' || password.length < 6)
+    return res.status(400).json({ error: 'Password needs at least 6 characters' });
+  // Counting the attempt first blocks guessing: 5 tries per code
+  const user = await User.findOneAndUpdate(
+    { email: String(email).toLowerCase(), resetExpires: { $gt: new Date() }, resetTries: { $lt: 5 } },
+    { $inc: { resetTries: 1 } });
+  if (!user || !(await bcrypt.compare(String(code), user.resetHash)))
+    return res.status(400).json({ error: 'Wrong or expired code' });
+  user.password = await bcrypt.hash(password, 10);
+  user.resetHash = user.resetExpires = undefined;
+  await user.save();
+  res.json(session(user));
+});
+
 export default router;
